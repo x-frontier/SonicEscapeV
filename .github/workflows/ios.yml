@@ -5,7 +5,7 @@ on:
 
 jobs:
   build-ios:
-    runs-on: macos-15-intel
+    runs-on: macos-26
 
     steps:
       - name: Grab the game files
@@ -15,8 +15,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release download 4.8-rc3 --repo godotengine/godot-builds --pattern "Godot_v4.8-rc3_macos.x86_64.zip"
-          unzip -q Godot_v4.8-rc3_macos.x86_64.zip
+          gh release download 4.8-rc3 --repo godotengine/godot-builds --pattern "Godot_v4.8-rc3_macos.arm64.zip"
+          unzip -q Godot_v4.8-rc3_macos.arm64.zip
           mkdir -p "$HOME/Library/Application Support/Godot/export_templates/4.8.rc3"
           gh release download 4.8-rc3 --repo godotengine/godot-builds --pattern "Godot_v4.8-rc3_export_templates.tpz"
           unzip -q Godot_v4.8-rc3_export_templates.tpz -d temp_templates

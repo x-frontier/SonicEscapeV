@@ -11,14 +11,14 @@ jobs:
       - name: Grab the game files
         uses: actions/checkout@v4
 
-      - name: Download Godot 4.8-rc2 & iOS Templates
+      - name: Download Godot 4.8-rc3 & iOS Templates
         run: |
           curl -fL -o godot.zip "https://github.com"
           unzip -q godot.zip
-          mkdir -p "$HOME/Library/Application Support/Godot/export_templates/4.8.rc2"
+          mkdir -p "$HOME/Library/Application Support/Godot/export_templates/4.8.rc3"
           curl -fL -o templates.tpz "https://github.com"
           unzip -q templates.tpz -d temp_templates
-          mv temp_templates/templates/* "$HOME/Library/Application Support/Godot/export_templates/4.8.rc2/"
+          mv temp_templates/templates/* "$HOME/Library/Application Support/Godot/export_templates/4.8.rc3/"
 
       - name: Create Xcode project
         run: |

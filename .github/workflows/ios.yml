@@ -11,16 +11,19 @@ jobs:
       - name: Grab the game files
         uses: actions/checkout@v4
 
-      - name: Download Godot 4.8-rc3 & iOS Templates
+      - name: Download Latest Godot & iOS Templates
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release download 4.8-rc3 --repo godotengine/godot-builds --pattern "Godot_v4.8-rc3_macos.x86_64.zip"
-          unzip -q Godot_v4.8-rc3_macos.x86_64.zip
-          mkdir -p "$HOME/Library/Application Support/Godot/export_templates/4.8.rc3"
-          gh release download 4.8-rc3 --repo godotengine/godot-builds --pattern "Godot_v4.8-rc3_export_templates.tpz"
-          unzip -q Godot_v4.8-rc3_export_templates.tpz -d temp_templates
-          mv temp_templates/templates/* "$HOME/Library/Application Support/Godot/export_templates/4.8.rc3/"
+          TAG=$(gh release list --repo godotengine/godot-builds --limit 1 --json tagName -q '.[0].tagName')
+          echo "Found release: $TAG"
+          VER=$(echo "$TAG" | sed 's/-/./')
+          gh release download "$TAG" --repo godotengine/godot-builds --pattern "*macos*.zip"
+          unzip -q *macos*.zip
+          mkdir -p "$HOME/Library/Application Support/Godot/export_templates/$VER"
+          gh release download "$TAG" --repo godotengine/godot-builds --pattern "*export_templates.tpz"
+          unzip -q *export_templates.tpz -d temp_templates
+          mv temp_templates/templates/* "$HOME/Library/Application Support/Godot/export_templates/$VER/"
 
       - name: Create Xcode project
         run: |
@@ -50,3 +53,4 @@ jobs:
         with:
           name: SonicEscapeV-iOS
           path: build/SonicEscapeV.ipa
+

@@ -1,0 +1,61 @@
+
+name: SonicEscapeV - Unsigned iOS Build
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download Godot
+        run: |
+          curl -L \
+            https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_macos.universal.zip \
+            -o godot.zip
+          unzip godot.zip -d godot
+          chmod +x godot/Godot.app/Contents/MacOS/Godot
+
+      - name: Download export templates
+        run: |
+          curl -L \
+            https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_export_templates.tpz \
+            -o templates.tpz
+          mkdir -p "$HOME/Library/Application Support/Godot/export_templates/4.8.stable"
+          unzip -q templates.tpz -d templates
+          cp -R templates/templates/* \
+            "$HOME/Library/Application Support/Godot/export_templates/4.8.stable/"
+
+      - name: Import project
+        run: |
+          godot/Godot.app/Contents/MacOS/Godot \
+            --headless --editor --path . --quit
+
+      - name: Export iOS project
+        run: |
+          mkdir -p build
+          godot/Godot.app/Contents/MacOS/Godot \
+            --headless --path . \
+            --export-release "iOS" build/SonicEscapeV.xcodeproj
+
+      - name: Package unsigned IPA
+        run: |
+          mkdir -p build/Payload
+          APP=$(find build -name "*.app" -type d | head -1)
+          if [ -z "$APP" ]; then
+            echo "No iOS app found. Check the export preset."
+            exit 1
+          fi
+          cp -R "$APP" build/Payload/
+          cd build
+          zip -qr SonicEscapeV-unsigned.ipa Payload
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: SonicEscapeV-unsigned-IPA
+          path: build/SonicEscapeV-unsigned.ipa

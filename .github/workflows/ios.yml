@@ -1,0 +1,48 @@
+name: Build iOS Game
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-ios:
+    runs-on: macos-latest
+
+    steps:
+      - name: Grab the game files
+        uses: actions/checkout@v4
+
+      - name: Download Godot 4.8 RC3 & Export Templates
+        uses: chickensoft-games/setup-godot@v2
+        with:
+          version: 4.8.0-rc3
+          use-dotnet: false
+          include-templates: true
+
+      - name: Create Xcode project
+        run: |
+          mkdir -p build/ios
+          godot --headless --export-release "iOS" build/ios/SonicEscapeV.xcodeproj
+
+      - name: Build the iPhone app (Unsigned)
+        run: |
+          xcodebuild -project build/ios/SonicEscapeV.xcodeproj \
+            -scheme SonicEscapeV \
+            -configuration Release \
+            -sdk iphoneos \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            SYMROOT=$(pwd)/build/xcode
+
+      - name: Package into an .ipa file
+        run: |
+          mkdir -p build/Payload
+          cp -r build/xcode/Release-iphoneos/SonicEscapeV.app build/Payload/
+          cd build
+          zip -r SonicEscapeV.ipa Payload
+
+      - name: Save the finished game for download
+        uses: actions/upload-artifact@v4
+        with:
+          name: SonicEscapeV-iOS
+          path: build/SonicEscapeV.ipa

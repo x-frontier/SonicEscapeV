@@ -11,22 +11,24 @@ jobs:
       - name: Grab the game files
         uses: actions/checkout@v4
 
-      - name: Download Godot 4.8 RC3 & Export Templates
-        uses: chickensoft-games/setup-godot@v2
-        with:
-          version: 4.8.0-rc3
-          use-dotnet: false
-          include-templates: true
+      - name: Download Godot 4.8-rc3 & iOS Templates
+        run: |
+          curl -L -o godot.zip "https://github.com"
+          unzip -q godot.zip
+          mkdir -p "$HOME/Library/Application Support/Godot/export_templates/4.8.rc3"
+          curl -L -o templates.tpz "https://github.com"
+          unzip -q templates.tpz -d temp_templates
+          mv temp_templates/templates/* "$HOME/Library/Application Support/Godot/export_templates/4.8.rc3/"
 
       - name: Create Xcode project
         run: |
           mkdir -p build/ios
-          godot --headless --export-release "iOS" build/ios/SonicEscapeV.xcodeproj
+          ./Godot.app/Contents/MacOS/Godot --headless --export-release "iOS" build/ios/Escape.xcodeproj
 
       - name: Build the iPhone app (Unsigned)
         run: |
-          xcodebuild -project build/ios/SonicEscapeV.xcodeproj \
-            -scheme SonicEscapeV \
+          xcodebuild -project build/ios/Escape.xcodeproj \
+            -scheme Escape \
             -configuration Release \
             -sdk iphoneos \
             CODE_SIGN_IDENTITY="" \
@@ -37,7 +39,7 @@ jobs:
       - name: Package into an .ipa file
         run: |
           mkdir -p build/Payload
-          cp -r build/xcode/Release-iphoneos/SonicEscapeV.app build/Payload/
+          cp -r build/xcode/Release-iphoneos/*.app build/Payload/
           cd build
           zip -r SonicEscapeV.ipa Payload
 

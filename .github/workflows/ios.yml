@@ -1,52 +1,162 @@
-name: Build iOS Game
+name: iOS Build (unsigned IPA)
+
+# Builds SonicEscapeV for iOS and uploads an unsigned .ipa you can sideload
+# (AltStore / Sideloadly / TrollStore sign it for you).
+#
+# Fixes compared with the older ios.yml / ios-unsigned.yml:
+#   1. Git LFS is fetched. Your .MP3/.MP4 files are LFS-tracked, and without
+#      `lfs: true` the build packs ~130-byte text stubs instead of audio.
+#      The Music autoload preloads those files, which breaks the game at launch.
+#   2. The Godot version is read from project.godot (it is saved with 4.8),
+#      instead of being hard-coded to a different version.
+#   3. Downloads come from godotengine/godot-builds, which is where the
+#      binaries and export templates are published.
+#   4. The project is imported before export, and the build fails early with a
+#      clear message if anything went wrong, instead of producing a bad .ipa.
 
 on:
   workflow_dispatch:
+    inputs:
+      godot_tag:
+        description: "Godot tag from godotengine/godot-builds, e.g. 4.8-stable or 4.8-rc3 (blank = auto-detect from project.godot)"
+        required: false
+        default: ""
 
 jobs:
   build-ios:
-    runs-on: macos-15-intel
+    runs-on: macos-15
+    timeout-minutes: 90
+    env:
+      GH_TOKEN: ${{ github.token }}
 
     steps:
-      - name: Grab the game files
+      - name: Checkout (with Git LFS)
         uses: actions/checkout@v4
+        with:
+          lfs: true
 
-      - name: Download Godot 4.6.2 & iOS Templates
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Fail early if LFS files are still text stubs
         run: |
-          gh release download 4.6.2-stable --repo godotengine/godot-builds --pattern "Godot_v4.6.2-stable_macos.universal.zip"
-          unzip -q Godot_v4.6.2-stable_macos.universal.zip
-          mkdir -p "$HOME/Library/Application Support/Godot/export_templates/4.6.2.stable"
-          gh release download 4.6.2-stable --repo godotengine/godot-builds --pattern "Godot_v4.6.2-stable_export_templates.tpz"
-          unzip -q Godot_v4.6.2-stable_export_templates.tpz -d temp_templates
-          mv temp_templates/templates/* "$HOME/Library/Application Support/Godot/export_templates/4.6.2.stable/"
+          stubs=$(grep -rIl --include='*.mp3' --include='*.MP3' --include='*.mp4' --include='*.MP4' \
+            "git-lfs.github.com/spec" . 2>/dev/null || true)
+          if [ -n "$stubs" ]; then
+            echo "::error::These LFS files were not downloaded (still pointer stubs):"
+            echo "$stubs" | head -20
+            echo "Check the repo's Git LFS bandwidth/storage quota (Settings > Billing)."
+            exit 1
+          fi
+          echo "LFS files are real binaries."
 
-      - name: Create Xcode project
+      - name: Work out which Godot version to use
+        id: ver
+        run: |
+          TAG="${{ inputs.godot_tag }}"
+          if [ -z "$TAG" ]; then
+            MM=$(grep -oE 'config/features=PackedStringArray\("[0-9]+\.[0-9]+"' project.godot | grep -oE '[0-9]+\.[0-9]+' | head -1)
+            echo "Project is saved with Godot $MM"
+            ALL=$(gh release list --repo godotengine/godot-builds --limit 200 --json tagName --jq '.[].tagName')
+            # Newest stable of that major.minor first, then newest rc/beta/dev as a fallback
+            TAG=$(echo "$ALL" | grep -E "^${MM}(\.[0-9]+)?-stable$" | head -1 || true)
+            if [ -z "$TAG" ]; then
+              TAG=$(echo "$ALL" | grep -E "^${MM}-(rc|beta|dev)[0-9]+$" | head -1 || true)
+            fi
+          fi
+          if [ -z "$TAG" ]; then
+            echo "::error::Could not find a matching Godot release. Re-run with the godot_tag input."
+            exit 1
+          fi
+          echo "Using Godot release: $TAG"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          # Template folder name is the tag with '-' replaced by '.', e.g. 4.8-stable -> 4.8.stable
+          echo "tpl=$(echo "$TAG" | tr '-' '.')" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Godot + export templates
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            godot-dl
+            ~/Library/Application Support/Godot/export_templates
+          key: godot-${{ steps.ver.outputs.tag }}-macos
+
+      - name: Download Godot + export templates
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          TAG="${{ steps.ver.outputs.tag }}"
+          mkdir -p godot-dl
+          gh release download "$TAG" --repo godotengine/godot-builds \
+            --pattern "Godot_v${TAG}_macos.universal.zip" --dir godot-dl
+          gh release download "$TAG" --repo godotengine/godot-builds \
+            --pattern "Godot_v${TAG}_export_templates.tpz" --dir godot-dl
+          unzip -q "godot-dl/Godot_v${TAG}_macos.universal.zip" -d godot-dl/editor
+          DEST="$HOME/Library/Application Support/Godot/export_templates/${{ steps.ver.outputs.tpl }}"
+          mkdir -p "$DEST"
+          unzip -q "godot-dl/Godot_v${TAG}_export_templates.tpz" -d godot-dl/tpl
+          mv godot-dl/tpl/templates/* "$DEST/"
+          rm -rf godot-dl/tpl "godot-dl/Godot_v${TAG}_export_templates.tpz"
+
+      - name: Locate Godot binary
+        run: |
+          GODOT=$(find "$PWD/godot-dl/editor" -path '*Contents/MacOS/Godot' | head -1)
+          chmod +x "$GODOT"
+          echo "GODOT=$GODOT" >> "$GITHUB_ENV"
+          "$GODOT" --version
+
+      - name: Import project resources
+        run: |
+          # Import can exit non-zero on quit even when it worked, so check results below.
+          "$GODOT" --headless --path . --import || true
+          "$GODOT" --headless --path . --import || true
+          n=$(ls .godot/imported 2>/dev/null | grep -ci 'mp3str' || true)
+          echo "Imported MP3 streams: $n"
+          if [ "${n:-0}" -eq 0 ]; then
+            echo "::error::No MP3 streams were imported. Audio would be missing from the build."
+            exit 1
+          fi
+
+      - name: Export Xcode project from Godot
         run: |
           mkdir -p build/ios
-          ./Godot.app/Contents/MacOS/Godot --headless --export-release "iOS" build/ios/Escape.xcodeproj
+          "$GODOT" --headless --path . --export-release "iOS" build/ios/Escape.xcodeproj
+          test -d build/ios/Escape.xcodeproj || { echo "::error::Godot did not produce the Xcode project (check export preset)."; exit 1; }
+          ls -la build/ios
 
-      - name: Build the iPhone app (Unsigned)
+      - name: Build the app (unsigned)
         run: |
+          set -o pipefail
           xcodebuild -project build/ios/Escape.xcodeproj \
             -scheme Escape \
             -configuration Release \
             -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
             CODE_SIGN_IDENTITY="" \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_ALLOWED=NO \
-            SYMROOT=$(pwd)/build/xcode
+            SYMROOT="$PWD/build/xcode" \
+            2>&1 | tee build/xcodebuild.log | tail -n 40
 
-      - name: Package into an .ipa file
+      - name: Package .ipa
         run: |
-          mkdir -p build/Payload
-          cp -r build/xcode/Release-iphoneos/*.app build/Payload/
-          cd build
-          zip -r SonicEscapeV.ipa Payload
+          APP=$(find build/xcode/Release-iphoneos -maxdepth 1 -name '*.app' -type d | head -1)
+          test -n "$APP" || { echo "::error::No .app produced."; exit 1; }
+          echo "App: $APP"
+          echo "Packed game data:"
+          find "$APP" -name '*.pck' -exec ls -lh {} \;
+          rm -rf build/Payload && mkdir -p build/Payload
+          cp -R "$APP" build/Payload/
+          (cd build && zip -qry SonicEscapeV-unsigned.ipa Payload)
+          ls -lh build/SonicEscapeV-unsigned.ipa
 
-      - name: Save the finished game for download
+      - name: Upload .ipa
         uses: actions/upload-artifact@v4
         with:
-          name: SonicEscapeV-iOS
-          path: build/SonicEscapeV.ipa
+          name: SonicEscapeV-iOS-unsigned
+          path: build/SonicEscapeV-unsigned.ipa
+
+      - name: Upload build log (if something failed)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build/xcodebuild.log
+          if-no-files-found: ignore
